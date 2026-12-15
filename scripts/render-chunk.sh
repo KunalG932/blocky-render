@@ -55,7 +55,7 @@ ffmpeg -y -v error -framerate "$FPS" -start_number "$FROM" \
   -movflags +faststart "$SEG"
 
 GOT=$(ffprobe -v error -count_frames -select_streams v:0 \
-  -show_entries stream=nb_read_frames -of csv=p=0 "$SEG")
+  -show_entries stream=nb_read_frames -of default=noprint_wrappers=1:nokey=1 "$SEG")
 echo "segment frames: $GOT (expect $EXPECT)"
 [ "$GOT" -eq "$EXPECT" ] || { echo "SEGMENT FRAME COUNT MISMATCH"; exit 1; }
 ls -la "$SEG"
