@@ -1,0 +1,98 @@
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_url:
+        description: "URL of engine+project zip (top-level bs/ dir)"
+        required: true
+        type: string
+      project:
+        description: "Project path inside zip"
+        required: true
+        default: "projects/say-maya-part2"
+        type: string
+      total_frames:
+        description: "Total frames in video (ignored in test mode)"
+        required: true
+        default: "2288"
+        type: string
+      chunks:
+        description: "Parallel jobs (ignored in test mode; free plan max 20 concurrent)"
+        required: true
+        default: "20"
+        type: string
+      test_mode:
+        description: "Render only 60 frames in 1 job to measure frames/min"
+        required: false
+        default: true
+        type: boolean
+      scale:
+        description: "Render scale (1 = native 1080x1920)"
+        required: false
+        default: "1"
+        type: string
+      fps:
+        description: "Frames per second"
+        required: false
+        default: "60"
+        type: string
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        env:
+          TEST_MODE: ${{ inputs.test_mode }}
+          TOTAL: ${{ inputs.total_frames }}
+          CHUNKS: ${{ inputs.chunks }}
+        run: |
+          if [ "$TEST_MODE" = "true" ]; then TOTAL=60; CHUNKS=1; fi
+          echo "matrix=$(python3 scripts/make_matrix.py "$TOTAL" "$CHUNKS")" >> "$GITHUB_OUTPUT"
+          echo "Rendering $TOTAL frames in $CHUNKS chunk(s)" >> "$GITHUB_STEP_SUMMARY"
+
+  render:
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Chrome runtime libs + ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg unzip curl \
+            libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
+            libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2t64 \
+            libpango-1.0-0 libcairo2 \
+          || sudo apt-get install -y -qq ffmpeg unzip curl \
+            libnss3 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 \
+            libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2 \
+            libpango-1.0-0 libcairo2
+      - name: Render chunk ${{ matrix.chunk }} [${{ matrix.from }}, ${{ matrix.to }})
+        env:
+          PACKAGE_URL: ${{ inputs.package_url }}
+          PROJECT: ${{ inputs.project }}
+          FROM: ${{ matrix.from }}
+          TO: ${{ matrix.to }}
+          CHUNK: ${{ matrix.chunk }}
+          SCALE: ${{ inputs.scale }}
+          FPS: ${{ inputs.fps }}
+          WORKERS: "2"
+        run: bash scripts/render-chunk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: segment-${{ matrix.chunk }}
+          path: out/segment-*.mp4
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
